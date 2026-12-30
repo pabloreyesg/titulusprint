@@ -323,20 +323,168 @@ def test_cancel_mid_bitmap_resyncs(svc, monkeypatch, jobs_dir) -> None:  # noqa:
     assert bins[-1].read_bytes() == verified(svc, doc)
 
 
+def _gated_mock(monkeypatch, chunk, stop_at):  # noqa: ANN001, ANN202
+    """Mock que se DETIENE (sin depender de la resolución del temporizador, ~15 ms en
+    Windows) cuando el trabajo en curso alcanza `stop_at` bytes, hasta que el test
+    libera la puerta; después escribe a toda velocidad."""
+    orig = MockTransport._write_chunk
+    gate = threading.Event()
+    reached = threading.Event()
+
+    async def gated(self, c):  # noqa: ANN001, ANN202
+        if c != b"\x1b!?" and self._job_name is not None and len(self._buf) >= stop_at:
+            reached.set()
+            while not gate.is_set():
+                await asyncio.sleep(0.001)
+        await orig(self, c)
+
+    monkeypatch.setattr(MockTransport, "_write_chunk", gated)
+    monkeypatch.setattr(MockTransport, "default_chunk_size", chunk)
+    return gate, reached
+
+
 def test_cancel_mid_bitmap_header_completes_header(svc, monkeypatch, jobs_dir) -> None:  # noqa: ANN001
-    _slow_mock(monkeypatch, chunk=5)
+    doc = demo()
+    setup_len = verified(svc, doc).index(b"BITMAP")
+    gate, reached = _gated_mock(monkeypatch, chunk=5, stop_at=setup_len + 5)   # dentro de la cabecera
     connect_mock(svc)
     t = svc._transport
-    doc = demo()
     f = svc.print_label(doc, PrintOptions())
-    setup_len = verified(svc, doc).index(b"BITMAP")
-    wait_until(lambda: setup_len + 2 <= len(t._buf) < setup_len + 15, 10, qt=False)
+    assert reached.wait(10)
+    assert setup_len < len(t._buf) < setup_len + len(b"BITMAP 0,0,50,240,0,")
     svc.cancel()
-    f.result(15)
+    gate.set()
+    assert f.result(30) is None and svc.status().message == "Printing cancelled"
     data = next(jobs_dir.glob("*.bin")).read_bytes()
     assert data.startswith(verified(svc, doc)[:setup_len] + b"BITMAP 0,0,50,240,0,")
     assert len(data) == setup_len + len(b"BITMAP 0,0,50,240,0,") + 12000 + len(b"\r\nCLS\r\n")
     assert data.endswith(b"\xff" * 100 + b"\r\nCLS\r\n") and b"PRINT" not in data
+
+
+class _ScaledAsyncio:
+    """Proxy de asyncio para app.backend.service que reduce los timeouts de wait_for
+    (15 s -> 0,15 s) y así reproduce en poco tiempo un enlace lento."""
+
+    def __init__(self, real, factor):  # noqa: ANN001
+        self._real, self._factor = real, factor
+
+    def __getattr__(self, name):  # noqa: ANN001, ANN204
+        return getattr(self._real, name)
+
+    def wait_for(self, aw, timeout):  # noqa: ANN001, ANN201
+        return self._real.wait_for(aw, None if timeout is None else timeout * self._factor)
+
+
+# Regresión de BUG-18 (corregido): enlace lento pero vivo -> el relleno termina.
+def test_resync_completes_on_slow_link(svc, monkeypatch, jobs_dir) -> None:  # noqa: ANN001
+    import app.backend.service as service_mod
+    doc = demo()
+    setup_len = verified(svc, doc).index(b"BITMAP")
+    gate, reached = _gated_mock(monkeypatch, chunk=20, stop_at=setup_len + 40)
+    connect_mock(svc)
+    f = svc.print_label(doc, PrintOptions())
+    assert reached.wait(10)
+    # a partir de aquí el enlace es "lento": 1 ms por trozo de 20 B (600 trozos ≈ 0,6 s+)
+    orig = MockTransport._write_chunk
+
+    async def slow(self, c):  # noqa: ANN001, ANN202
+        await asyncio.sleep(0.002)
+        await orig(self, c)
+    monkeypatch.setattr(MockTransport, "_write_chunk", slow)
+    # escala 15 s -> 0,15 s: equivale a un enlace 100 veces más lento con el timeout real
+    monkeypatch.setattr(service_mod, "asyncio", _ScaledAsyncio(asyncio, 0.01))
+    svc.cancel()
+    gate.set()
+    f.result(30)
+    data = next(jobs_dir.glob("*.bin")).read_bytes()
+    st = parse_stream(data)
+    assert st["bitmap_len_ok"] and st["after"] == b"\r\nCLS\r\n" and st["prints"] == 0
+
+
+def _stall_resync(monkeypatch, svc, jobs_dir):  # noqa: ANN001, ANN202
+    """Cancela a mitad del BITMAP y hace que el enlace se ATASQUE durante el relleno."""
+    import app.backend.service as service_mod
+    doc = demo()
+    setup_len = verified(svc, doc).index(b"BITMAP")
+    gate, reached = _gated_mock(monkeypatch, chunk=64, stop_at=setup_len + 2000)
+    connect_mock(svc)
+    t = svc._transport
+    f = svc.print_label(doc, PrintOptions())
+    assert reached.wait(10)
+    stall = threading.Event()
+    stall.set()
+    orig = MockTransport._write_chunk
+    state = {"n": 0}
+
+    async def stalling(self, c):  # noqa: ANN001, ANN202
+        state["n"] += 1
+        if state["n"] > 20:                       # tras unos trozos de relleno, se atasca
+            while stall.is_set():
+                await asyncio.sleep(0.005)
+        await orig(self, c)
+    monkeypatch.setattr(MockTransport, "_write_chunk", stalling)
+    monkeypatch.setattr(service_mod, "asyncio", _ScaledAsyncio(asyncio, 0.02))   # 15 s -> 0,3 s
+    svc.cancel()
+    gate.set()
+    assert f.result(30) is None
+    return doc, t, stall, orig
+
+
+RESYNC_FAILED = ("Printing cancelled, but the printer may still be waiting for data. "
+                 "Turn it off and on before printing again.")
+
+
+def test_stalled_resync_marks_pending_and_next_job_flushes(svc, monkeypatch, jobs_dir) -> None:  # noqa: ANN001
+    doc, t, stall, orig = _stall_resync(monkeypatch, svc, jobs_dir)
+    assert svc.status().message == RESYNC_FAILED and svc.needs_resync()
+    first = next(jobs_dir.glob("*.bin")).read_bytes()
+    assert b"PRINT" not in first and not first.endswith(b"\r\nCLS\r\n")   # quedó a medias
+    # el enlace se recupera: el siguiente trabajo reenvía el relleno pendiente y luego imprime
+    stall.clear()
+    monkeypatch.setattr(MockTransport, "_write_chunk", orig)
+    t.loose_bytes.clear()
+    svc.print_label(doc, PrintOptions()).result(30)
+    assert not svc.needs_resync()
+    pending = bytes(t.loose_bytes).replace(b"\x1b!?", b"")
+    assert pending.endswith(b"\r\nCLS\r\n") and b"PRINT" not in pending
+    # relleno total (primer .bin + pendiente) = BITMAP exacto + CLS
+    st = parse_stream(first + pending)
+    assert st["bitmap_len_ok"] and st["after"] == b"\r\nCLS\r\n" and st["prints"] == 0
+    bins = sorted(jobs_dir.glob("*.bin"), key=lambda p: p.stat().st_mtime_ns)
+    assert bins[-1].read_bytes() == verified(svc, doc)                       # íntegro
+
+
+def test_stalled_resync_rejects_next_job_if_still_stuck(svc, monkeypatch, jobs_dir) -> None:  # noqa: ANN001
+    doc, t, stall, orig = _stall_resync(monkeypatch, svc, jobs_dir)
+    n_bins = len(list(jobs_dir.glob("*.bin")))
+    with pytest.raises(PrinterError, match="Turn it off and on"):
+        svc.print_label(doc, PrintOptions()).result(30)
+    assert svc.needs_resync() and len(list(jobs_dir.glob("*.bin"))) == n_bins   # no imprimió
+    stall.clear()
+
+
+def test_pending_resync_flushed_on_reconnect(svc, monkeypatch, jobs_dir) -> None:  # noqa: ANN001
+    doc, t, stall, orig = _stall_resync(monkeypatch, svc, jobs_dir)
+    assert svc.needs_resync()
+    stall.clear()
+    monkeypatch.setattr(MockTransport, "_write_chunk", orig)
+    svc.disconnect().result(5)
+    connect_mock(svc)                                   # mismo dispositivo
+    assert not svc.needs_resync()
+    assert bytes(svc._transport.loose_bytes).replace(b"\x1b!?", b"").endswith(b"\r\nCLS\r\n")
+
+
+def test_resync_timeout_formula() -> None:
+    f = PrinterService.resync_timeout
+    assert f(256, None) == 15.0                         # mínimo
+    assert f(100_000, None) == pytest.approx(100_000 / 500 * 2 + 5)
+    assert f(10_000, 100) == pytest.approx(10_000 / 100 * 2 + 5)
+    assert f(10_000, 1e6) == 15.0
+
+
+def test_resync_failed_message_translated() -> None:
+    from app.locales.es import MESSAGES
+    assert RESYNC_FAILED in MESSAGES
 
 
 def test_cancel_mid_setup_only_cls(svc, monkeypatch, jobs_dir) -> None:  # noqa: ANN001

@@ -113,6 +113,7 @@ MESSAGES: dict[str, str] = {
     "Calibration command sent (experimental)": "Comando de calibración enviado (experimental)",
     "The label is wider than the verified print width ({label} mm > {head} mm); the edge may not print": "La etiqueta es más ancha que el ancho de impresión verificado ({label} mm > {head} mm); puede que el borde no se imprima",
     "experimental Bluetooth mode: {mode}": "modo Bluetooth experimental: {mode}",
+    "Printing cancelled, but the printer may still be waiting for data. Turn it off and on before printing again.": "Impresión cancelada, pero puede que la impresora siga esperando datos. Apágala y enciéndela antes de volver a imprimir.",
     # --- fin backend ---
     # --- ui ---  (frontend; claves que el backend ya define no se repiten)
     "Untitled": "Sin título",

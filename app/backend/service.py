@@ -60,7 +60,13 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 CONNECT_TIMEOUT_S = 25.0
+RESYNC_MIN_TIMEOUT_S = 15.0
+RESYNC_FALLBACK_RATE_BPS = 500.0   # velocidad supuesta si no se pudo medir (conservadora)
 STATUS_WAIT_S = 0.8
+
+
+RESYNC_FAILED_MSG = ("Printing cancelled, but the printer may still be waiting for data. "
+                     "Turn it off and on before printing again.")
 
 
 class PrintCancelled(Exception):
@@ -137,6 +143,9 @@ class PrinterService:
         self._active_jobs = 0             # trabajos de impresión en curso o en cola
         self._printer_error: str | None = None  # último error reportado (atasco, etc.)
         self._stopped = False
+        # Resincronización pendiente (falló tras un aborto): (clave de dispositivo, bytes)
+        self._pending_resync: tuple[str, bytes] | None = None
+        self._rate_bps: float | None = None   # velocidad medida del último envío
         self._notifications: collections.deque[bytes] = collections.deque(maxlen=50)
 
         # Estado propio del loop (solo se toca desde el hilo del backend)
@@ -404,6 +413,8 @@ class PrinterService:
                 pass
             raise PrinterError(tr("Could not connect: {error}", error=msg)) from e
         self._transport = t
+        if self._pending_resync is not None:
+            await self._flush_pending_resync(t)
         detected = None
         try:
             detected = detect_profile(await asyncio.to_thread(t.device_id))
@@ -544,19 +555,74 @@ class PrinterService:
             if not self._print_lock.locked():
                 await self._query_status(wait=False)
 
-    async def _resync(self, t: Transport, enc: Encoder, packet: bytes, sent: int) -> None:
-        """Tras abortar a mitad de un paquete, envía encoder.resync_bytes() (mejor esfuerzo):
-        completa el bloque de imagen con blanco y vacía el búfer sin imprimir, para que
-        la impresora no se "coma" el siguiente trabajo. Vale para BLE, USB y serie."""
-        data = enc.resync_bytes(packet, sent)
-        if not data or not t.is_open:
-            return
+    @staticmethod
+    def resync_timeout(nbytes: int, rate_bps: float | None) -> float:
+        """Tiempo límite para enviar un tramo de `nbytes` de resincronización:
+        max(15 s, nbytes / velocidad * 2 + 5 s), con la velocidad medida durante el
+        trabajo o, si no hay medida, 500 B/s."""
+        rate = rate_bps if rate_bps and rate_bps > 0 else RESYNC_FALLBACK_RATE_BPS
+        return max(RESYNC_MIN_TIMEOUT_S, nbytes / rate * 2 + 5.0)
+
+    async def _send_resync(self, t: Transport, data: bytes) -> bool:
+        """Envía bytes de resincronización por tramos; cada tramo tiene su propio límite
+        (resync_timeout según la velocidad medida, actualizada con la del propio envío),
+        así un enlace lento pero vivo termina y solo se aborta si se atasca. Si falla,
+        guarda lo pendiente en self._pending_resync (se reintenta antes del siguiente
+        trabajo o al reconectar)."""
+        done = [0]
+
+        def count(n: int) -> None:
+            done[0] += n
+
+        key = self.device_key(t.device)
+        piece = max(256, t.effective_chunk_size() * 8)
+        start = time.monotonic()
         try:
             t.resume()
-            await asyncio.wait_for(t.write(data), 15)
-            log.info("Resync sent (%d bytes) after aborted packet", len(data))
+            while done[0] < len(data):
+                part = data[done[0]:done[0] + piece]
+                await asyncio.wait_for(t.write(part, count),
+                                       self.resync_timeout(len(part), self._rate_bps))
+                elapsed = time.monotonic() - start
+                if elapsed > 0:
+                    self._rate_bps = done[0] / elapsed
+            log.info("Resync sent (%d bytes)", len(data))
+            self._pending_resync = None
+            return True
         except Exception as e:  # noqa: BLE001
-            log.warning("Resync failed: %s", e)
+            log.warning("Resync failed after %d of %d bytes: %s", done[0], len(data), e)
+            self._pending_resync = (key, data[done[0]:])
+            return False
+
+    async def _resync(self, t: Transport, enc: Encoder, packet: bytes, sent: int) -> bool:
+        """Tras abortar a mitad de un paquete, envía encoder.resync_bytes(): completa el
+        bloque de imagen con blanco y vacía el búfer sin imprimir, para que la impresora
+        no se "coma" el siguiente trabajo (BLE, USB y serie). False si no se pudo
+        completar (queda pendiente: ver _flush_pending_resync)."""
+        data = enc.resync_bytes(packet, sent)
+        if not data:
+            return True
+        if not t.is_open:
+            self._pending_resync = (self.device_key(t.device), data)
+            return False
+        return await self._send_resync(t, data)
+
+    async def _flush_pending_resync(self, t: Transport) -> bool:
+        """Reintenta una resincronización pendiente para este dispositivo (True si no
+        queda nada pendiente). Si es de otro dispositivo, se descarta."""
+        pending = self._pending_resync
+        if pending is None:
+            return True
+        key, data = pending
+        if key != self.device_key(t.device):
+            self._pending_resync = None
+            return True
+        log.info("Retrying pending resync (%d bytes)", len(data))
+        return await self._send_resync(t, data)
+
+    def needs_resync(self) -> bool:
+        """True si una resincronización falló y sigue pendiente (extra, diagnóstico)."""
+        return self._pending_resync is not None
 
     def calibrate(self, force: bool = False) -> concurrent.futures.Future[None]:
         """EXPERIMENTAL: envía GAPDETECT (TSPL) para que la impresora mida el gap.
@@ -632,6 +698,10 @@ class PrinterService:
                 raise PrinterError(tr("No printer connected"))
             prof, enc = self.get_profile(), self._encoder
             copies = max(1, int(options.copies))
+            if not await self._flush_pending_resync(t):
+                msg = tr(RESYNC_FAILED_MSG)
+                self._set(message=msg)
+                raise PrinterError(msg)
             self._set(state=ConnState.PRINTING, progress=0.0, message=tr("Preparing labels…"))
             try:
                 prepared = await asyncio.to_thread(prepare_labels, docs, copies, prof)
@@ -655,6 +725,8 @@ class PrinterService:
                     per_doc.append(pk)
                 total = sum(len(b) for pk in per_doc for b in pk) or 1
                 sent = 0
+                send_start = time.monotonic()
+                resync_ok = True
                 last_emit = 0.0
                 current = [1]
                 packet_sent = [0]
@@ -682,14 +754,25 @@ class PrinterService:
                                 packet_sent[0] = 0
                                 await t.write(packet, progress)
                         except Exception:
-                            await self._resync(t, enc, packet, packet_sent[0])
+                            elapsed = time.monotonic() - send_start
+                            if sent > 0 and elapsed > 0:
+                                self._rate_bps = sent / elapsed
+                            resync_ok = await self._resync(t, enc, packet, packet_sent[0])
                             raise
                         finally:
                             await t.end_job(p.preview)
                 except PrintCancelled:
                     self._set(state=ConnState.CONNECTED, progress=None,
-                              message=tr("Printing cancelled"))
+                              message=tr("Printing cancelled") if resync_ok
+                              else tr(RESYNC_FAILED_MSG))
                     return
+                except Exception as e:
+                    if not resync_ok:
+                        raise PrinterError(f"{e} · {tr(RESYNC_FAILED_MSG)}") from e
+                    raise
+                elapsed = time.monotonic() - send_start
+                if elapsed > 0:
+                    self._rate_bps = sent / elapsed
                 self._set(state=ConnState.CONNECTED, progress=None,
                           message=(tr("Print job sent") if len(docs) == 1 and copies == 1
                                    else tr("Print job sent ({labels} label(s) × {copies})",

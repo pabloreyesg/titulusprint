@@ -24,25 +24,52 @@ def child(w, cls, name):  # noqa: ANN001, ANN201
     return c
 
 
-def label_fully_visible(window) -> bool:  # noqa: ANN001
+def label_fully_visible(window, slack: int = 1) -> bool:  # noqa: ANN001
     v = window.view
     r = v.mapFromScene(v.label_scene.label_rect()).boundingRect()
-    return v.viewport().rect().adjusted(-1, -1, 1, 1).contains(r)
+    return v.viewport().rect().adjusted(-slack, -slack, slack, slack).contains(r)
 
 
 # ================================================================ zoom
+def fit_zoom(window) -> float:  # noqa: ANN001
+    """Zoom de «Ajustar» esperado para el viewport ACTUAL (misma fórmula que el contrato:
+    etiqueta + 3 mm de margen, mínimo 50 %). Independiente de DPI, fuentes y barras de
+    desplazamiento de cada plataforma."""
+    v = window.view
+    r = v.label_scene.label_rect().adjusted(-3, -3, 3, 3)
+    vw, vh = max(v.viewport().width(), 50), max(v.viewport().height(), 50)
+    z = min(vw / (r.width() * v.px_per_mm_real), vh / (r.height() * v.px_per_mm_real))
+    return max(v.MIN_ZOOM, min(v.MAX_ZOOM, z))
+
+
+def fitted(window) -> bool:  # noqa: ANN001
+    z, exp = window.view.zoom, fit_zoom(window)
+    return abs(z - exp) / exp < 0.03
+
+
 def test_auto_fit_on_start_and_resize(window, qapp) -> None:  # noqa: ANN001
-    wait_until(lambda: label_fully_visible(window), 3)
+    wait_until(lambda: fitted(window), 5)
     assert window.view.auto_fit
+    zooms = {}
     for w in (900, 1600, 1000):
         window.resize(w, 760)
-        qapp.processEvents()
-        wait_until(lambda: label_fully_visible(window), 3)
-    z_small = window.view.zoom
+        wait_until(lambda: fitted(window), 5)        # reajusta al tamaño real del viewport
+        zooms[w] = (window.view.viewport().width(), window.view.zoom)
+        assert window.view.auto_fit
+    (vw900, z900), (vw1600, z1600) = zooms[900], zooms[1600]
+    if vw1600 > vw900:                                # la plataforma aplicó el redimensionado
+        assert z1600 >= z900
     window.resize(1600, 900)
-    qapp.processEvents()
-    assert window.view.zoom > z_small                      # más espacio -> más zoom
+    wait_until(lambda: fitted(window), 5)
     screenshot(window, "r3_autofit_1600.png")
+
+
+def test_auto_fit_label_visible_when_it_fits(window, qapp) -> None:  # noqa: ANN001
+    """Con el ajuste aplicado, la etiqueta se ve entera (salvo que el zoom mínimo lo impida)."""
+    window.resize(1400, 860)
+    wait_until(lambda: fitted(window), 5)
+    if fit_zoom(window) > window.view.MIN_ZOOM:
+        wait_until(lambda: label_fully_visible(window, slack=4), 5)
 
 
 def test_manual_zoom_disables_auto_fit(window, qapp) -> None:  # noqa: ANN001

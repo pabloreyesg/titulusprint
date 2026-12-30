@@ -319,12 +319,21 @@ def test_print_and_connect_visible(window, qapp, width) -> None:  # noqa: ANN001
 
 
 def test_edit_toolbar_compacts_to_icons_when_narrow(window, qapp) -> None:  # noqa: ANN001
-    window.resize(900, 760)
+    """Umbrales relativos al sizeHint REAL de las barras (fuentes/DPI distintos en cada SO)."""
+    from PySide6.QtWidgets import QToolBar
+    edit, right = window.toolbar, window.findChild(QToolBar, "printerToolbar")
+    need = window._toolbar_text_width + right.sizeHint().width() + 24   # ancho con textos
+    narrow, wide = max(600, int(need * 0.6)), int(need * 1.3) + 100
+    window.resize(narrow, 760)
     qapp.processEvents()
-    assert window.toolbar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
-    window.resize(1800, 760)
+    if window.width() >= need:
+        pytest.skip(f"la plataforma no dejó estrechar la ventana ({window.width()} >= {need})")
+    wait_until(lambda: edit.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly, 3)
+    window.resize(wide, 760)
     qapp.processEvents()
-    assert window.toolbar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
+    if window.width() < need:
+        pytest.skip(f"la plataforma no dejó ensanchar la ventana ({window.width()} < {need})")
+    wait_until(lambda: edit.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon, 3)
 
 
 def screenshot_local(widget, name: str) -> None:  # noqa: ANN001
