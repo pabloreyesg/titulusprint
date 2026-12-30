@@ -1,0 +1,15 @@
+# TitulusPrint — reglas udev para la impresora de etiquetas PT-260 (GEZHI, VID 0483 / PID 5720).
+#
+# Dan acceso al usuario sin root:
+#   - al dispositivo USB crudo (pyusb/libusb), y
+#   - al nodo /dev/usb/lp* que crea el driver del kernel usblp.
+# TAG+="uaccess" concede acceso al usuario con sesión local (systemd-logind);
+# MODE="0666" lo abre a todos (útil sin logind; quítalo si prefieres restringir).
+#
+# Instalación:
+#   sudo cp packaging/linux/99-titulusprint.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+#   (desconecta y vuelve a conectar la impresora)
+
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5720", MODE="0666", TAG+="uaccess"
+SUBSYSTEM=="usbmisc", KERNEL=="lp[0-9]*", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5720", MODE="0666", TAG+="uaccess"

@@ -1,0 +1,11 @@
+bleak
+pyserial
+pyusb
+libusb-package
+pillow
+PySide6
+qrcode
+python-barcode
+pytest
+pyinstaller
+pywin32; sys_platform == "win32"
