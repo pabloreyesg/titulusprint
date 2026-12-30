@@ -253,9 +253,13 @@ def test_fake_backend_cancel_in_dialog(fake_window, no_exec) -> None:  # noqa: A
     w.bridge.backend.connect(DeviceInfo("mock", "mock://simulada", "Impresora simulada")).result(5)
     act(w, "actPrint").trigger()
     pd = [d for d in no_exec if d.objectName() == "printDialog"][-1]
+    from PySide6.QtWidgets import QSpinBox
+    # 40 copias x 0,2 s = 8 s: el trabajo no puede terminar antes de pulsar Cancelar
+    # (con 1 copia duraba 0,2 s y en CI cargado terminaba antes -> éxito legítimo).
+    child(pd, QSpinBox, "copiesSpin").setValue(40)
     child(pd, QPushButton, "btnPrint").click()
-    wait_until(lambda: "Printing" in child(pd, QLabel, "printStatus").text()
-               or w.bridge.status().state.value == "printing", 5)
+    wait_until(lambda: w.bridge.status().state.value == "printing", 5)
+    assert pd.printing
     child(pd, QPushButton, "btnPrintCancel").click()
     wait_until(lambda: not pd.printing, 10)
     assert not pd.finished_ok

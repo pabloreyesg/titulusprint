@@ -384,18 +384,23 @@ def test_resync_completes_on_slow_link(svc, monkeypatch, jobs_dir) -> None:  # n
     connect_mock(svc)
     f = svc.print_label(doc, PrintOptions())
     assert reached.wait(10)
-    # a partir de aquí el enlace es "lento": 1 ms por trozo de 20 B (600 trozos ≈ 0,6 s+)
+    # Enlace "lento pero vivo": 5 ms por trozo de 20 B (~16 ms en Windows por la resolución
+    # del reloj). Límite mínimo escalado 15 s -> 1,5 s. Márgenes proporcionales:
+    #  - un tramo (256 B = 13 trozos) tarda 65-210 ms  << 1,5 s (no vence por granularidad)
+    #  - el relleno completo (~600 trozos) tarda 3-10 s >> 1,5 s (un único timeout global
+    #    como el de antes de BUG-18 lo cortaría)
     orig = MockTransport._write_chunk
 
     async def slow(self, c):  # noqa: ANN001, ANN202
-        await asyncio.sleep(0.002)
+        await asyncio.sleep(0.005)
         await orig(self, c)
     monkeypatch.setattr(MockTransport, "_write_chunk", slow)
-    # escala 15 s -> 0,15 s: equivale a un enlace 100 veces más lento con el timeout real
-    monkeypatch.setattr(service_mod, "asyncio", _ScaledAsyncio(asyncio, 0.01))
+    monkeypatch.setattr(service_mod, "asyncio", _ScaledAsyncio(asyncio, 0.1))
+    t0 = time.monotonic()
     svc.cancel()
     gate.set()
-    f.result(30)
+    f.result(60)
+    assert time.monotonic() - t0 > 1.5            # el relleno duró más que un timeout mínimo
     data = next(jobs_dir.glob("*.bin")).read_bytes()
     st = parse_stream(data)
     assert st["bitmap_len_ok"] and st["after"] == b"\r\nCLS\r\n" and st["prints"] == 0
