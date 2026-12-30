@@ -54,7 +54,7 @@ def test_old_file_without_new_fields_loads_defaults(tmp_path: Path) -> None:
     d = full_doc().to_dict()
     del d["elements"][0]["valign"], d["elements"][0]["fit"]
     p = tmp_path / "old.plabel"
-    p.write_text(json.dumps(d), "utf-8")
+    p.write_text(json.dumps(d), "utf-8", newline="")
     el = LabelDocument.load(p).elements[0]
     assert el.valign == "top" and el.fit == "shrink"
 
@@ -65,7 +65,7 @@ def test_old_file_without_new_fields_loads_defaults(tmp_path: Path) -> None:
 ])
 def test_damaged_files_raise(tmp_path: Path, content: str) -> None:
     p = tmp_path / "bad.plabel"
-    p.write_text(content, "latin-1")
+    p.write_text(content, "latin-1", newline="")
     with pytest.raises(Exception):
         LabelDocument.load(p)
 

@@ -151,7 +151,7 @@ def test_printing_state_amber(window, svc) -> None:  # noqa: ANN001
 
 def test_error_state_after_failed_connect(window, svc, tmp_path) -> None:  # noqa: ANN001
     svc.jobs_dir = tmp_path / "f"
-    (tmp_path / "f").write_text("bloquea mkdir")
+    (tmp_path / "f").write_text("bloquea mkdir", encoding="utf-8", newline="")
     svc.jobs_dir = tmp_path / "f" / "sub"
     from app.backend.transports.mock import MOCK_DEVICE
     with pytest.raises(Exception):

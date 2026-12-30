@@ -119,7 +119,7 @@ def test_add_each_element_and_undo(window, dialogs, png, action, cls) -> None:  
 
 def test_add_image_unreadable_warns(window, dialogs, tmp_path: Path) -> None:  # noqa: ANN001
     bad = tmp_path / "x.png"
-    bad.write_text("no es una imagen")
+    bad.write_text("no es una imagen", encoding="utf-8", newline="")
     dialogs["open"] = str(bad)
     act(window, "actAddImage").trigger()
     assert window.model.doc.elements == []
@@ -296,7 +296,7 @@ def test_save_uses_existing_path_without_dialog(window, dialogs, tmp_path: Path)
 def test_damaged_file_shows_error_and_keeps_document(window, dialogs, tmp_path: Path) -> None:  # noqa: ANN001
     t = window.add_text()
     bad = tmp_path / "roto.plabel"
-    bad.write_text("{ esto no es json", "utf-8")
+    bad.write_text("{ esto no es json", "utf-8", newline="")
     assert window.load_path(str(bad)) is False
     assert any(k == "critical" and "roto.plabel" in m for k, m in dialogs["log"])
     assert window.model.doc.elements == [t]

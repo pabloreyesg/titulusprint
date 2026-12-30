@@ -36,7 +36,7 @@ def patched(self, *a, **k):  # noqa: ANN001, ANN002, ANN003
     self.settings.setValue("printer/auto_reconnect", False)
 
     def finish() -> None:
-        with open(os.environ["QA_OUT"], "w") as f:
+        with open(os.environ["QA_OUT"], "w", encoding="utf-8") as f:
             json.dump({"title": self.windowTitle(), "elements": len(self.model.doc.elements),
                        "simulated": self.bridge.simulated,
                        "conn": self.findChild(QLabel, "connLabel").text(),

@@ -71,7 +71,7 @@ def test_profile_persisted(svc: PrinterService, tmp_path: Path) -> None:
     names = [p.name for p in svc.list_profiles()]
     assert "pt260_tspl" in names and svc.get_profile().name == "pt260_tspl"
     svc.set_profile("pt260_escpos")
-    assert json.loads((tmp_path / "config.json").read_text())["profile"] == "pt260_escpos"
+    assert json.loads((tmp_path / "config.json").read_text("utf-8"))["profile"] == "pt260_escpos"
     with pytest.raises(ValueError):
         svc.set_profile("nope")
     svc.connect(MOCK_DEVICE).result(5)

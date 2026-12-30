@@ -8,7 +8,6 @@ import os
 import subprocess
 import sys
 import threading
-import tty
 import types
 from pathlib import Path
 
@@ -23,6 +22,9 @@ from app.model.label import LabelDocument
 from .conftest import wait_until
 
 ROOT = Path(__file__).resolve().parents[2]
+# El transporte Linux (/dev/usb/lp*) usa fcntl/select/pty: no existe en Windows.
+unix_only = pytest.mark.skipif(sys.platform == "win32",
+                               reason="transporte Linux lp: requiere fcntl/pty (POSIX)")
 SCRIPTS = Path(__file__).with_name("scripts")
 # Originales (antes de que el fixture autouse no_real_hardware los sustituya)
 ORIG_SCAN_USB_ALL = usb.scan_usb_all
@@ -37,7 +39,7 @@ def _run(args: list[str], tmp_path: Path, qa_config: Path, i: int) -> tuple[subp
            "QA_OUT": str(out), "PYTHONPATH": str(ROOT), "PYTHONFAULTHANDLER": "1"}
     r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True,
                        text=True, timeout=60)
-    data = json.loads(out.read_text()) if out.exists() else {}
+    data = json.loads(out.read_text("utf-8")) if out.exists() else {}
     return r, data
 
 
@@ -133,13 +135,14 @@ def test_open_file_with_horizontal_line_shows_zero(window, tmp_path) -> None:  #
 
 
 # ======================================================== USB multiplataforma
-def test_platform_modules_import_on_mac() -> None:
+def test_platform_modules_import() -> None:
     importlib.import_module("app.backend.transports.win_spooler")
-    importlib.import_module("app.backend.transports.linux_lp")
+    if sys.platform != "win32":                    # linux_lp importa fcntl (solo POSIX)
+        importlib.import_module("app.backend.transports.linux_lp")
 
 
 def test_udev_rules_file() -> None:
-    txt = (ROOT / "packaging" / "linux" / "99-titulusprint.rules").read_text()
+    txt = (ROOT / "packaging" / "linux" / "99-titulusprint.rules").read_text("utf-8")
     rules = [ln for ln in txt.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
     usb_rule = [r for r in rules if 'SUBSYSTEM=="usb"' in r]
     misc_rule = [r for r in rules if 'SUBSYSTEM=="usbmisc"' in r]
@@ -166,7 +169,8 @@ def test_mac_path_uses_pyusb(monkeypatch) -> None:  # noqa: ANN001
 
 @pytest.mark.parametrize("addr,cls", [
     ("usb:0483:5720:1:2", "UsbPrinterTransport"), ("winspool:PT-260", "WinSpoolerTransport"),
-    ("/dev/usb/lp0", "LinuxLpTransport"), ("/dev/cu.usbserial-1", "SerialTransport"),
+    pytest.param("/dev/usb/lp0", "LinuxLpTransport", marks=unix_only),
+    ("/dev/cu.usbserial-1", "SerialTransport"),
     ("COM3", "SerialTransport"),
 ])
 def test_make_usb_transport_by_prefix(addr, cls) -> None:  # noqa: ANN001
@@ -351,6 +355,9 @@ def test_win_spooler_missing_pywin32_message(monkeypatch) -> None:  # noqa: ANN0
 @pytest.fixture
 def fake_lp(tmp_path, monkeypatch):  # noqa: ANN001, ANN201
     """/dev/usb/lp0 falso (pty en modo raw) + sysfs falso con ieee1284_id e ids USB."""
+    if sys.platform == "win32":
+        pytest.skip("pty/fcntl no existen en Windows")
+    import tty
     import app.backend.transports.linux_lp as lp
     master, slave = os.openpty()
     tty.setraw(slave)
@@ -362,9 +369,9 @@ def fake_lp(tmp_path, monkeypatch):  # noqa: ANN001, ANN201
     sysfs = tmp_path / "sys" / "class" / "usbmisc"
     usbdev = tmp_path / "sys" / "devices" / "usb1" / "1-1"
     (usbdev / "1-1:1.0").mkdir(parents=True)
-    (usbdev / "idVendor").write_text("0483\n")
-    (usbdev / "idProduct").write_text("5720\n")
-    (usbdev / "1-1:1.0" / "ieee1284_id").write_text("MFG:GEZHI;CMD:TSC/ESC/POS;MDL:PT260;\n")
+    (usbdev / "idVendor").write_text("0483\n", encoding="utf-8", newline="")
+    (usbdev / "idProduct").write_text("5720\n", encoding="utf-8", newline="")
+    (usbdev / "1-1:1.0" / "ieee1284_id").write_text("MFG:GEZHI;CMD:TSC/ESC/POS;MDL:PT260;\n", encoding="utf-8", newline="")
     (sysfs / "lp0").mkdir(parents=True)
     (sysfs / "lp0" / "device").symlink_to(usbdev / "1-1:1.0")
     monkeypatch.setattr(lp, "LP_GLOB", str(devdir / "lp*"))
@@ -377,6 +384,7 @@ def fake_lp(tmp_path, monkeypatch):  # noqa: ANN001, ANN201
             pass
 
 
+@unix_only
 def test_linux_scan_names_and_dedupe(fake_lp, monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(usb, "scan_usb_printers", lambda *a: [
@@ -389,13 +397,17 @@ def test_linux_scan_names_and_dedupe(fake_lp, monkeypatch) -> None:  # noqa: ANN
     assert fake_lp.lp.lp_vid_pids() == {(0x0483, 0x5720)}
 
 
+@unix_only
 def test_linux_scan_no_permission_flagged(fake_lp, tmp_path, monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.setattr(os, "access", lambda p, m: False)
     devs = fake_lp.lp.scan_lp_devices()
     assert devs[0].name.endswith("— no permission")
 
 
+@unix_only
 def test_linux_lp_open_permission_error_mentions_udev(tmp_path) -> None:  # noqa: ANN001
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("como root chmod 0 no impide abrir el archivo")
     from app.backend.transports.linux_lp import LinuxLpTransport
     node = tmp_path / "lp9"
     node.write_bytes(b"")
@@ -410,6 +422,7 @@ def test_linux_lp_open_permission_error_mentions_udev(tmp_path) -> None:  # noqa
     assert "No permission" in msg and "99-titulusprint.rules" in msg and "udev" in msg
 
 
+@unix_only
 def test_linux_lp_missing_node(tmp_path) -> None:  # noqa: ANN001
     from app.backend.transports.linux_lp import LinuxLpTransport
     t = LinuxLpTransport(DeviceInfo("usb", str(tmp_path / "nope"), "x"))
@@ -451,6 +464,7 @@ def _lp_factory(node: str):  # noqa: ANN202
     return make
 
 
+@unix_only
 def test_linux_lp_end_to_end_with_status(fake_lp, monkeypatch, tmp_path) -> None:  # noqa: ANN001
     sim = _PrinterSim(fake_lp.master)
     sim.start()
@@ -476,6 +490,7 @@ def test_linux_lp_end_to_end_with_status(fake_lp, monkeypatch, tmp_path) -> None
         s.shutdown()
 
 
+@unix_only
 def test_linux_lp_no_reply_does_not_hang(fake_lp, monkeypatch, tmp_path) -> None:  # noqa: ANN001
     """Si la impresora no contesta a ESC ! ?, se imprime igual (timeout de estado)."""
     got = bytearray()

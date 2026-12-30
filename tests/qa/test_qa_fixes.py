@@ -185,7 +185,7 @@ def test_sniff_delimiter_api() -> None:
 def test_read_csv_header_based_detection(tmp_path, content, cols, first) -> None:  # noqa: ANN001
     from app.ui.batch import read_csv
     p = tmp_path / "c.csv"
-    p.write_text(content, "utf-8")
+    p.write_text(content, "utf-8", newline="")
     c, rows = read_csv(p)
     assert c == cols and rows[0] == first
 
@@ -193,7 +193,7 @@ def test_read_csv_header_based_detection(tmp_path, content, cols, first) -> None
 def test_read_csv_forced_delimiter(tmp_path) -> None:  # noqa: ANN001
     from app.ui.batch import SINGLE_COLUMN, read_csv
     p = tmp_path / "c.csv"
-    p.write_text("a,b\n1,2\n", "utf-8")
+    p.write_text("a,b\n1,2\n", "utf-8", newline="")
     assert read_csv(p, ";") == (["a,b"], [{"a,b": "1,2"}])
     assert read_csv(p, SINGLE_COLUMN) == (["a,b"], [{"a,b": "1,2"}])
     assert read_csv(p, ",") == (["a", "b"], [{"a": "1", "b": "2"}])
@@ -207,7 +207,7 @@ def _batch_window(window):  # noqa: ANN001, ANN202
 def test_batch_delimiter_combo(window, no_exec, dialogs, tmp_path) -> None:  # noqa: ANN001
     _batch_window(window)
     p = tmp_path / "una.csv"
-    p.write_text("nombre\nPérez, Ana\nGómez, Luis\n", "utf-8")
+    p.write_text("nombre\nPérez, Ana\nGómez, Luis\n", "utf-8", newline="")
     act(window, "actBatch").trigger()
     dlg = [d for d in no_exec if d.objectName() == "batchDialog"][-1]
     combo = child(dlg, QComboBox, "csvDelimiter")
@@ -376,7 +376,7 @@ def test_batch_cancel_not_accepted(window, no_exec, svc, dialogs, tmp_path, monk
     _slow(monkeypatch, started)
     _batch_window(window)
     p = tmp_path / "d.csv"
-    p.write_text("nombre\nA\nB\nC\n", "utf-8")
+    p.write_text("nombre\nA\nB\nC\n", "utf-8", newline="")
     connect_mock(svc)
     act(window, "actBatch").trigger()
     bd = [d for d in no_exec if d.objectName() == "batchDialog"][-1]

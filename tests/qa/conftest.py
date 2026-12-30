@@ -40,7 +40,7 @@ def qa_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     cfg = tmp_path / "printlabel_config.json"
     jobs = tmp_path / "jobs"
     cfg.write_text(json.dumps({"mock_dir": str(jobs), "show_mock": True,
-                               "status_poll_s": 0}), "utf-8")
+                               "status_poll_s": 0}), "utf-8", newline="")
     monkeypatch.setenv("TITULUSPRINT_CONFIG", str(cfg))
     monkeypatch.setenv("PRINTLABEL_CONFIG", str(cfg))
     for v in ("PRINTLABEL_FAKE", "TITULUSPRINT_FAKE", "TITULUSPRINT_LANG"):

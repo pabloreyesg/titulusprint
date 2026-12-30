@@ -85,7 +85,11 @@ def test_placeholders_identical_in_translations() -> None:
 
 
 def test_indirect_ui_strings_translated(qapp) -> None:  # noqa: ANN001
-    import app.backend.transports.linux_lp as ll
+    try:                                  # linux_lp importa fcntl: no existe en Windows
+        import app.backend.transports.linux_lp as ll
+        udev_hint = [ll.UDEV_HINT]
+    except ImportError:
+        udev_hint = []
     import app.backend.transports.win_spooler as ws
     import app.backend.transports.mock as mk
     import app.ui.batch as b
@@ -99,7 +103,7 @@ def test_indirect_ui_strings_translated(qapp) -> None:  # noqa: ANN001
     import app.ui.properties_panel as pp
     import app.version as v
     consts = [mw.FILE_FILTER, pp.IMAGE_FILTER, v.APP_TAGLINE, bd.UNASSIGNED, lp.CUSTOM,
-              fb.CANCELLED_MESSAGE, ll.UDEV_HINT, ws.UNVERIFIED_SUFFIX, mk.SIMULATED_NAME,
+              fb.CANCELLED_MESSAGE, *udev_hint, ws.UNVERIFIED_SUFFIX, mk.SIMULATED_NAME,
               "out of paper", "cover open", "overheated"]
     consts += [x for x in doc.ELEMENT_NAMES.values() if x != "QR"]
     consts += list(doc.SHAPE_NAMES.values()) + list(cd.TRANSPORT_NAMES.values())
@@ -238,7 +242,7 @@ def test_spanish_subprocess_app_main(tmp_path, qa_config) -> None:  # noqa: ANN0
     r = subprocess.run([sys.executable, str(Path(__file__).with_name("_run_main.py")), str(doc)],
                        cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr[-1500:]
-    out = json.loads((tmp_path / "o.json").read_text())
+    out = json.loads((tmp_path / "o.json").read_text("utf-8"))
     assert out["conn"] == "● Sin conectar" and out["elements"] == 1
     assert "Archivo" in [m.replace("&", "") for m in out["menus"]]
     assert out["status"] == "Sin conectar"
@@ -259,17 +263,17 @@ def test_legacy_config_migration(tmp_path) -> None:  # noqa: ANN001
     old = tmp_path / "old" / "config.json"
     new = tmp_path / "new" / "config.json"
     old.parent.mkdir()
-    old.write_text('{"profile": "pt260_escpos"}')
-    assert migrate_legacy_config(new, old) and json.loads(new.read_text())["profile"] == "pt260_escpos"
-    new.write_text('{"profile": "pt260_tspl"}')
+    old.write_text('{"profile": "pt260_escpos"}', encoding="utf-8", newline="")
+    assert migrate_legacy_config(new, old) and json.loads(new.read_text("utf-8"))["profile"] == "pt260_escpos"
+    new.write_text('{"profile": "pt260_tspl"}', encoding="utf-8", newline="")
     assert not migrate_legacy_config(new, old)                  # no pisa la nueva
-    assert json.loads(new.read_text())["profile"] == "pt260_tspl"
+    assert json.loads(new.read_text("utf-8"))["profile"] == "pt260_tspl"
 
 
 def test_legacy_mock_dir_value_mapped(tmp_path, monkeypatch) -> None:  # noqa: ANN001
     import app.backend.config as c
     cfg = tmp_path / "c.json"
-    cfg.write_text(json.dumps({"mock_dir": c.LEGACY_JOBS_DIR}))
+    cfg.write_text(json.dumps({"mock_dir": c.LEGACY_JOBS_DIR}), encoding="utf-8", newline="")
     assert c.Config(cfg).get("mock_dir") == str(c.DEFAULT_JOBS_DIR)
 
 
@@ -396,14 +400,14 @@ def test_auto_profile_on_connect(svc, monkeypatch, qa_config) -> None:  # noqa: 
     assert svc.get_profile().name == "generic_tspl"
     assert "experimental" in svc.status().message.lower()
     # la autodetección es solo en memoria: no se guarda como elección del usuario
-    cfg = json.loads(qa_config.read_text())
+    cfg = json.loads(qa_config.read_text("utf-8"))
     assert cfg.get("profile", "pt260_tspl") == "pt260_tspl"
     assert not (cfg.get("device_profiles") or {})
 
 
 def test_auto_profile_disabled(tmp_path, monkeypatch) -> None:  # noqa: ANN001
     cfg = tmp_path / "c.json"
-    cfg.write_text(json.dumps({"auto_profile": False, "mock_dir": str(tmp_path / "j")}))
+    cfg.write_text(json.dumps({"auto_profile": False, "mock_dir": str(tmp_path / "j")}), encoding="utf-8", newline="")
     _with_device_id(monkeypatch, {"MODEL": "XP-420B", "COMMAND SET": "TSPL"})
     s = PrinterService(config_path=cfg)
     try:
@@ -476,7 +480,7 @@ def test_settings_persist_and_reset(svc, qa_config) -> None:  # noqa: ANN001
 def test_invalid_saved_settings_ignored(tmp_path) -> None:  # noqa: ANN001
     cfg = tmp_path / "c.json"
     cfg.write_text(json.dumps({"profile": "generic_tspl", "mock_dir": str(tmp_path / "j"),
-                               "profile_settings": {"generic_tspl": {"dpi": 999}}}))
+                               "profile_settings": {"generic_tspl": {"dpi": 999}}}), encoding="utf-8", newline="")
     s = PrinterService(config_path=cfg)
     try:
         assert s.get_profile().dpi == 203

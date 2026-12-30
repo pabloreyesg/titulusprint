@@ -124,14 +124,14 @@ def test_big_label_fit_respects_minimum(window, qapp) -> None:  # noqa: ANN001
 def test_csv_quoting_cases(tmp_path, content, cols, rows) -> None:  # noqa: ANN001
     from app.ui.batch import read_csv
     p = tmp_path / "q.csv"
-    p.write_text(content, "utf-8")
+    p.write_text(content, "utf-8", newline="")
     assert read_csv(p) == (cols, rows)
 
 
 def test_csv_inconsistent_rows(tmp_path) -> None:  # noqa: ANN001
     from app.ui.batch import read_csv
     p = tmp_path / "r.csv"
-    p.write_text("a;b;c\n1;2;3\n4;5\n6;7;8;9\n", "utf-8")
+    p.write_text("a;b;c\n1;2;3\n4;5\n6;7;8;9\n", "utf-8", newline="")
     cols, rows = read_csv(p)
     assert cols == ["a", "b", "c"]
     assert rows[0] == {"a": "1", "b": "2", "c": "3"}
@@ -149,14 +149,14 @@ def test_csv_mostly_consistent_detects_separator(tmp_path) -> None:  # noqa: ANN
 def test_csv_empty(tmp_path, content) -> None:  # noqa: ANN001
     from app.ui.batch import read_csv
     p = tmp_path / "e.csv"
-    p.write_text(content, "utf-8")
+    p.write_text(content, "utf-8", newline="")
     assert read_csv(p) == ([], [])
 
 
 def test_csv_header_only(tmp_path) -> None:  # noqa: ANN001
     from app.ui.batch import read_csv
     p = tmp_path / "h.csv"
-    p.write_text("a;b\n", "utf-8")
+    p.write_text("a;b\n", "utf-8", newline="")
     assert read_csv(p) == (["a", "b"], [])
 
 
@@ -167,7 +167,7 @@ def test_batch_dialog_empty_and_header_only(window, no_exec, dialogs, tmp_path) 
     dlg = [d for d in no_exec if d.objectName() == "batchDialog"][-1]
     for content in ("", "a;b\n"):
         p = tmp_path / "x.csv"
-        p.write_text(content, "utf-8")
+        p.write_text(content, "utf-8", newline="")
         dlg.load_csv(str(p))
         assert not child(dlg, QPushButton, "btnBatchPrint").isEnabled()
         assert dlg.documents() == []

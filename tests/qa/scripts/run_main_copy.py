@@ -41,7 +41,7 @@ def patched(self, *a, **k):  # noqa: ANN001, ANN002, ANN003
         self.copy_selection()
         self.settings.setValue("qa/marker", "persistido")
         self.undo.setClean()
-        with open(os.environ["QA_OUT"], "w") as f:
+        with open(os.environ["QA_OUT"], "w", encoding="utf-8") as f:
             json.dump({"copied": QApplication.clipboard().text()}, f)
         QApplication.instance().quit()
     QTimer.singleShot(500, go)

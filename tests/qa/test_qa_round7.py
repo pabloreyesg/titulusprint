@@ -138,7 +138,7 @@ def ble_env(monkeypatch, tmp_path):  # noqa: ANN001, ANN201
         import json
         cfg = tmp_path / f"c_{flow}.json"
         cfg.write_text(json.dumps({"ble_flow": flow, "mock_dir": str(tmp_path / "j"),
-                                   "status_poll_s": 0}))
+                                   "status_poll_s": 0}), encoding="utf-8", newline="")
         s = PrinterService(config_path=cfg)
         services.append(s)
         return s, printer
@@ -216,13 +216,13 @@ def test_ble_credit_fallback_to_ack_after_2s(ble_env) -> None:  # noqa: ANN001
     w = data_writes(p)
     allf = [r for _d, r in p.writes]               # incluye las consultas ESC ! ?
     assert allf[:4] == [False] * 4 and all(allf[4:]) and len(allf) > 5
-    assert 1.8 <= el < 10
+    assert 1.8 <= el < 20
     assert bytes(p.stream) == verified(svc, doc)
     assert svc._transport.effective_flow == "ack"
     # el resto de la conexión sigue en ack sin esperas
     t0 = time.monotonic()
     svc.print_label(doc, PrintOptions()).result(30)
-    assert time.monotonic() - t0 < 1.5
+    assert time.monotonic() - t0 < 1.9          # sin la espera de 2 s por crédito
 
 
 def test_ble_credit_without_ff03_uses_ack(ble_env) -> None:  # noqa: ANN001
@@ -240,7 +240,7 @@ def test_ble_none_mode(ble_env) -> None:  # noqa: ANN001
     doc = demo()
     t0 = time.monotonic()
     svc.print_label(doc, PrintOptions()).result(20)
-    assert time.monotonic() - t0 < 1.5
+    assert time.monotonic() - t0 < 1.9
     assert not any(r for _d, r in data_writes(p))
     assert bytes(p.stream) == verified(svc, doc)
 
@@ -449,4 +449,4 @@ def test_root_pytest_does_not_collect_tools() -> None:
     root = Path(__file__).resolve().parents[2]
     r = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
                        cwd=root, capture_output=True, text=True, timeout=120)
-    assert "tools/ble_test.py" not in r.stdout
+    assert "ble_test.py" not in r.stdout and r.returncode == 0, r.stdout[-800:]

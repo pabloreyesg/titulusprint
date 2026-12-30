@@ -205,7 +205,7 @@ def test_batch_csv_print(window, no_exec, svc, dialogs, jobs_dir, tmp_path, cont
 def test_batch_mapping_change(window, no_exec, dialogs, tmp_path) -> None:  # noqa: ANN001
     _batch_doc(window)
     csvp = tmp_path / "d.csv"
-    csvp.write_text("NOMBRE;otra;codigo\nAna;X;1\n", "utf-8")
+    csvp.write_text("NOMBRE;otra;codigo\nAna;X;1\n", "utf-8", newline="")
     dlg = _open_batch(window, no_exec)
     dlg.load_csv(str(csvp))
     assert dlg.mapping()["nombre"] == "NOMBRE"             # sin distinguir mayúsculas
@@ -225,7 +225,7 @@ def test_batch_without_placeholders_info(window, no_exec) -> None:  # noqa: ANN0
 def test_single_column_csv_with_commas(tmp_path) -> None:  # noqa: ANN001
     from app.ui.batch import read_csv
     p = tmp_path / "una.csv"
-    p.write_text("nombre\nPérez, Ana\nGómez, Luis\n", "utf-8")
+    p.write_text("nombre\nPérez, Ana\nGómez, Luis\n", "utf-8", newline="")
     cols, rows = read_csv(p)
     assert cols == ["nombre"]
     assert [r["nombre"] for r in rows] == ["Pérez, Ana", "Gómez, Luis"]
@@ -234,7 +234,7 @@ def test_single_column_csv_with_commas(tmp_path) -> None:  # noqa: ANN001
 def test_csv_quoted_and_decimal_commas(tmp_path) -> None:  # noqa: ANN001
     from app.ui.batch import read_csv
     p = tmp_path / "q.csv"
-    p.write_text('producto;precio;nota\nCafé;1,50;"bueno; barato"\nTé;2,00;x\n', "utf-8")
+    p.write_text('producto;precio;nota\nCafé;1,50;"bueno; barato"\nTé;2,00;x\n', "utf-8", newline="")
     cols, rows = read_csv(p)
     assert cols == ["producto", "precio", "nota"]
     assert rows[0] == {"producto": "Café", "precio": "1,50", "nota": "bueno; barato"}
@@ -243,9 +243,9 @@ def test_csv_quoted_and_decimal_commas(tmp_path) -> None:  # noqa: ANN001
 def test_csv_blank_rows_skipped_and_header_only(tmp_path) -> None:  # noqa: ANN001
     from app.ui.batch import read_csv
     p = tmp_path / "b.csv"
-    p.write_text("a;b\n1;2\n;\n\n3;4\n", "utf-8")
+    p.write_text("a;b\n1;2\n;\n\n3;4\n", "utf-8", newline="")
     assert read_csv(p)[1] == [{"a": "1", "b": "2"}, {"a": "3", "b": "4"}]
-    p.write_text("a;b\n", "utf-8")
+    p.write_text("a;b\n", "utf-8", newline="")
     assert read_csv(p) == (["a", "b"], [])
 
 
@@ -294,7 +294,7 @@ def test_app_main_starts_offscreen_and_opens_file(tmp_path: Path, qa_config: Pat
     r = subprocess.run([sys.executable, str(runner), str(doc)], cwd=ROOT, env=env,
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr[-2000:]
-    out = json.loads((tmp_path / "out.json").read_text())
+    out = json.loads((tmp_path / "out.json").read_text("utf-8"))
     assert "arranque.plabel" in out["title"] and out["title"].startswith("TitulusPrint")
     assert out["elements"] == 1 and out["simulated"] is False
 

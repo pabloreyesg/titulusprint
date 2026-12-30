@@ -176,7 +176,7 @@ def test_scan_mock_never_touches_hardware(svc: PrinterService) -> None:
 
 def test_scan_hidden_mock_with_show_mock_false(tmp_path: Path) -> None:
     cfg = tmp_path / "c.json"
-    cfg.write_text(json.dumps({"show_mock": False, "mock_dir": str(tmp_path / "j")}))
+    cfg.write_text(json.dumps({"show_mock": False, "mock_dir": str(tmp_path / "j")}), encoding="utf-8", newline="")
     s = PrinterService(config_path=cfg)
     try:
         assert s.scan((), 0.1).result(5) == []
@@ -351,7 +351,7 @@ def test_connect_unknown_transport_spanish_error(svc: PrinterService) -> None:
 
 def test_connect_mock_dir_not_creatable(tmp_path: Path) -> None:
     blocker = tmp_path / "file"
-    blocker.write_text("x")
+    blocker.write_text("x", encoding="utf-8", newline="")
     s = PrinterService(config_path=tmp_path / "c.json", jobs_dir=blocker / "sub")
     try:
         with pytest.raises(PrinterError, match="Could not connect"):
@@ -367,7 +367,7 @@ def test_profiles_set_list_persist(svc: PrinterService, qa_config: Path) -> None
     assert "pt260_tspl" in names and len(names) >= 3
     svc.set_profile("pt260_tspl_rot90")
     assert svc.get_profile().name == "pt260_tspl_rot90"
-    assert json.loads(qa_config.read_text())["profile"] == "pt260_tspl_rot90"
+    assert json.loads(qa_config.read_text("utf-8"))["profile"] == "pt260_tspl_rot90"
     s2 = PrinterService()
     try:
         assert s2.get_profile().name == "pt260_tspl_rot90"

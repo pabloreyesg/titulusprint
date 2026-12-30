@@ -38,7 +38,7 @@ def test_manual_choice_beats_detection_on_reconnect(svc, monkeypatch, qa_config)
     connect_mock(svc)
     assert svc.get_profile().name == "generic_tspl"
     svc.set_profile("generic_escpos")                      # elección manual con dispositivo
-    cfg = json.loads(qa_config.read_text())
+    cfg = json.loads(qa_config.read_text("utf-8"))
     assert cfg["device_profiles"][svc.device_key(mock_device())] == "generic_escpos"
     svc.disconnect().result(5)
     connect_mock(svc)
@@ -56,7 +56,7 @@ def test_remember_false_does_not_store(svc, monkeypatch, qa_config) -> None:  # 
     _devid(monkeypatch, XP)
     connect_mock(svc)
     svc.set_profile("generic_escpos", remember=False)
-    assert not (json.loads(qa_config.read_text()).get("device_profiles") or {})
+    assert not (json.loads(qa_config.read_text("utf-8")).get("device_profiles") or {})
     svc.disconnect().result(5)
     connect_mock(svc)
     assert svc.get_profile().name == "generic_tspl"
@@ -64,14 +64,14 @@ def test_remember_false_does_not_store(svc, monkeypatch, qa_config) -> None:  # 
 
 def test_choice_without_device_not_remembered(svc, qa_config) -> None:  # noqa: ANN001
     svc.set_profile("generic_escpos")
-    assert not (json.loads(qa_config.read_text()).get("device_profiles") or {})
-    assert json.loads(qa_config.read_text())["profile"] == "generic_escpos"
+    assert not (json.loads(qa_config.read_text("utf-8")).get("device_profiles") or {})
+    assert json.loads(qa_config.read_text("utf-8"))["profile"] == "generic_escpos"
 
 
 def test_saved_invalid_device_profile_ignored(svc, monkeypatch, qa_config) -> None:  # noqa: ANN001
-    cfg = json.loads(qa_config.read_text())
+    cfg = json.loads(qa_config.read_text("utf-8"))
     cfg["device_profiles"] = {svc.device_key(mock_device()): "no-existe"}
-    qa_config.write_text(json.dumps(cfg))
+    qa_config.write_text(json.dumps(cfg), encoding="utf-8", newline="")
     s = PrinterService()
     try:
         _devid(monkeypatch, XP)
@@ -127,7 +127,7 @@ def test_preview_canvas_print_batch_at_300dpi(window, svc, no_exec, dialogs, tmp
     assert Image.open(png).size == (592, 354)
     # lote: vista previa generada
     p = tmp_path / "d.csv"
-    p.write_text("n\nA\nB\n", "utf-8")
+    p.write_text("n\nA\nB\n", "utf-8", newline="")
     window.findChild(QAction, "actBatch").trigger()
     bd = [d for d in no_exec if d.objectName() == "batchDialog"][-1]
     bd.load_csv(str(p))

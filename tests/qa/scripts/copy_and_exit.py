@@ -50,7 +50,7 @@ if "cleanup" in mode:
 else:
     if hasattr(backend, "shutdown"):
         backend.shutdown()
-with open(os.environ["QA_OUT"], "w") as f:
+with open(os.environ["QA_OUT"], "w", encoding="utf-8") as f:
     json.dump(out, f)
 if "sysexit" in mode:
     sys.exit(0)
