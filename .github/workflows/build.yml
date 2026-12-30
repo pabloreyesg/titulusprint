@@ -63,7 +63,7 @@ jobs:
       - name: Empaquetar (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/TitulusPrint/* -DestinationPath TitulusPrint-${{ matrix.name }}.zip
+        run: Compress-Archive -Path dist/TitulusPrint -DestinationPath TitulusPrint-${{ matrix.name }}.zip
 
       - name: Empaquetar (Linux)
         if: runner.os == 'Linux'
