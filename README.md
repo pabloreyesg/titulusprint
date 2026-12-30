@@ -7,7 +7,7 @@
 
 TitulusPrint lets you design labels with text, images, QR codes, barcodes and shapes,
 preview exactly what will be printed, and send it to a cheap generic thermal printer over
-USB (Bluetooth is experimental), with no vendor app or phone required.
+USB (Bluetooth is experimental: it connects but does not print yet on the PT-260), with no vendor app or phone required.
 
 ## Features
 
@@ -28,7 +28,7 @@ USB (Bluetooth is experimental), with no vendor app or phone required.
 | Generic "Label Printer PT-260" (USB `0483:5720`, GEZHI) | USB | ✅ **Verified** (50 × 30 mm labels) |
 | Other TSPL printers (Xprinter, HPRT, iDPRT, Munbyn, Beeprt…) | USB | 🟡 Experimental: auto-detected, adjustable profile |
 | ESC/POS printers | USB | 🟡 Experimental |
-| Any of the above over Bluetooth LE | BLE | 🟡 Experimental |
+| Any of the above over Bluetooth LE | BLE | 🟠 Known issue: the PT-260 connects over BLE but does not print yet. Use USB. |
 | Zebra / ZPL, Niimbot, Phomemo mini printers | — | ❌ Not supported |
 
 If you try a printer that isn't listed, please open an issue with its model and the result,
