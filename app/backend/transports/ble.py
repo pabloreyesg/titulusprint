@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable, Literal
 
 from app.i18n import tr
 from app.backend.api import DeviceInfo
@@ -106,36 +106,73 @@ async def scan_ble(timeout_s: float = 6.0, name_filter: str | None = None) -> li
     return out
 
 
+FlowMode = Literal["ack", "credit", "none"]
+FLOW_MODES: tuple[str, ...] = ("ack", "credit", "none")
+CREDIT_CHAR = norm_uuid("ff03")
+CREDIT_TIMEOUT_S = 2.0
+
+
+def parse_credit(data: bytes) -> int | None:
+    """Notificación de crédito en ff03: 01 NN -> NN paquetes permitidos (si no, None)."""
+    if len(data) == 2 and data[0] == 0x01 and data[1] > 0:
+        return data[1]
+    return None
+
+
 class BleTransport(Transport):
     """Conexión BLE: escribe en la característica detectada, escucha notificaciones.
 
+    Modos de flujo (`flow`, config "ble_flow"):
+    - "ack" (por defecto, VERIFICADO en la PT-260 por ff02): write-with-response si la
+      característica lo admite; cada trozo espera la confirmación GATT, así la
+      impresora no pierde paquetes. Trozo = min(MTU-3, 180).
+    - "credit" (experimental): write-without-response respetando créditos que la
+      impresora notifica por ff03 como 01 NN (NN paquetes permitidos). Se parte de
+      `credit_initial` créditos (4, lo observado); si no llega crédito en 2 s se
+      pasa a "ack" para el resto de la conexión.
+    - "none" (experimental): write-without-response sin control (comportamiento
+      antiguo; la PT-260 pierde paquetes así).
     Atributos configurables antes de open(): write_uuid / notify_uuid (forzar
-    características), with_response (None = automático).
+    características), with_response (fuerza respuesta True/False, ignora `flow`).
+    `on_notify_char(uuid, data)`: gancho de diagnóstico con la característica origen.
     """
 
     kind = "ble"
     default_chunk_size = MAX_CHUNK
 
     def __init__(self, device: DeviceInfo, write_uuid: str | None = None,
-                 notify_uuid: str | None = None, with_response: bool | None = None) -> None:
+                 notify_uuid: str | None = None, with_response: bool | None = None,
+                 flow: str = "ack", credit_initial: int = 4) -> None:
         super().__init__(device)
         self.write_uuid = write_uuid
         self.notify_uuid = notify_uuid
         self.with_response = with_response
+        self.flow: str = flow if flow in FLOW_MODES else "ack"
+        self.credit_initial = credit_initial
+        self.on_notify_char: Callable[[str, bytes], None] | None = None
         self._client: Any = None
         self._write_char: Any = None
-        self._notify_char: Any = None
+        self._notify_chars: list[Any] = []
         self._auto_chunk = MAX_CHUNK
         self._response = False
+        self._credits = 0
+        self._credit_event: asyncio.Event | None = None
+        self._credit_char: Any = None
 
     @property
     def is_open(self) -> bool:
         return bool(self._client and self._client.is_connected)
 
+    @property
+    def effective_flow(self) -> str:
+        """Modo en uso ("credit" puede haber caído a "ack")."""
+        return self.flow
+
     async def open(self) -> None:
         from bleak import BleakClient
 
         await super().open()
+        self._credit_event = asyncio.Event()
         target = _DEVICE_CACHE.get(self.device.address, self.device.address)
         self._client = BleakClient(target, disconnected_callback=self._on_ble_disconnect,
                                    timeout=15.0)
@@ -153,26 +190,64 @@ class BleTransport(Transport):
         if w is None:
             await self.close()
             raise TransportError(tr("The device has no writable characteristic"))
-        self._write_char, self._notify_char = w, n
+        self._write_char = w
         props = set(w.properties)
-        self._response = (self.with_response if self.with_response is not None
-                          else "write-without-response" not in props)
+        can_ack = "write" in props
+        can_wwr = "write-without-response" in props
+        if self.with_response is not None:
+            self._response = self.with_response
+        elif self.flow == "ack":
+            self._response = can_ack or not can_wwr
+        else:
+            self._response = not can_wwr
+        # Característica de créditos (ff03) en el mismo servicio que la de escritura.
+        svc = None
+        with contextlib.suppress(Exception):
+            svc = self._client.services.get_service(int(w.service_handle))
+        if svc is not None:
+            for c in svc.characteristics:
+                if norm_uuid(str(c.uuid)) == CREDIT_CHAR and set(c.properties) & NOTIFY_PROPS:
+                    self._credit_char = c
+        if self.flow == "credit" and (self._credit_char is None or self._response):
+            log.warning("BLE credit flow unavailable on this device; using ack")
+            self.flow = "ack"
+            self._response = can_ack or not can_wwr
+        self._credits = self.credit_initial if self.flow == "credit" else 0
         self._auto_chunk = self._compute_chunk(w)
-        log.info("BLE: write=%s notify=%s response=%s chunk=%d", w.uuid,
-                 n.uuid if n else None, self._response, self._auto_chunk)
-        if n is not None:
+        log.info("BLE: write=%s notify=%s credit=%s flow=%s response=%s chunk=%d", w.uuid,
+                 n.uuid if n else None, self._credit_char.uuid if self._credit_char else None,
+                 self.flow, self._response, self._auto_chunk)
+        to_subscribe = [c for c in (n, self._credit_char) if c is not None]
+        for c in {str(c.uuid): c for c in to_subscribe}.values():
+            uuid = str(c.uuid)
             try:
-                await self._client.start_notify(n, lambda _c, data: self._deliver(bytes(data)))
+                await self._client.start_notify(
+                    c, lambda _c, data, uuid=uuid: self._on_ble_notify(uuid, bytes(data)))
+                self._notify_chars.append(c)
             except Exception as e:  # noqa: BLE001
-                log.warning("Could not subscribe to notifications: %s", e)
-                self._notify_char = None
+                log.warning("Could not subscribe to notifications on %s: %s", uuid, e)
+
+    def _on_ble_notify(self, uuid: str, data: bytes) -> None:
+        if self.on_notify_char:
+            try:
+                self.on_notify_char(uuid, data)
+            except Exception:  # noqa: BLE001
+                log.exception("Error in on_notify_char")
+        if norm_uuid(uuid) == CREDIT_CHAR:
+            credit = parse_credit(data)
+            if credit is not None:
+                self._credits += credit
+                if self._credit_event:
+                    self._credit_event.set()
+                return  # los créditos no son estado de la impresora
+        self._deliver(data)
 
     def _compute_chunk(self, char: Any) -> int:
+        """min(MTU-3, 180); en write-without-response, el máximo que permite el SO."""
         try:
+            size = int(self._client.mtu_size) - 3
             if not self._response:
-                size = int(char.max_write_without_response_size)
-            else:
-                size = int(self._client.mtu_size) - 3
+                size = min(size, int(char.max_write_without_response_size))
             if size < 20:
                 raise ValueError(size)
             return min(size, MAX_CHUNK)
@@ -182,9 +257,30 @@ class BleTransport(Transport):
     def effective_chunk_size(self) -> int:
         return max(1, self.chunk_size or self._auto_chunk)
 
+    async def _wait_credit(self) -> bool:
+        """Espera un crédito (True) o vence el timeout (False)."""
+        assert self._credit_event is not None
+        while self._credits <= 0:
+            self._credit_event.clear()
+            try:
+                await asyncio.wait_for(self._credit_event.wait(), CREDIT_TIMEOUT_S)
+            except TimeoutError:
+                return False
+        return True
+
     async def _write_chunk(self, chunk: bytes) -> None:
+        response = self._response
+        if self.flow == "credit":
+            if await self._wait_credit():
+                self._credits -= 1
+            else:
+                log.warning("BLE: no credit from the printer in %.0f s; switching to ack",
+                            CREDIT_TIMEOUT_S)
+                self.flow = "ack"
+                props = set(self._write_char.properties)
+                self._response = response = "write" in props
         try:
-            await self._client.write_gatt_char(self._write_char, chunk, response=self._response)
+            await self._client.write_gatt_char(self._write_char, chunk, response=response)
         except Exception as e:  # noqa: BLE001
             raise TransportError(tr("Error sending via Bluetooth: {error}", error=e)) from e
 
@@ -198,15 +294,17 @@ class BleTransport(Transport):
         if client is None:
             return
         cb, self.on_disconnect = self.on_disconnect, None  # cierre voluntario: no avisar
-        with contextlib.suppress(Exception):
-            if self._notify_char is not None and client.is_connected:
-                await client.stop_notify(self._notify_char)
+        for c in self._notify_chars:
+            with contextlib.suppress(Exception):
+                if client.is_connected:
+                    await client.stop_notify(c)
+        self._notify_chars = []
         with contextlib.suppress(Exception):
             await asyncio.wait_for(client.disconnect(), 10)
         self.on_disconnect = cb
 
     @property
     def characteristics(self) -> tuple[str | None, str | None]:
-        """UUIDs (escritura, notificación) en uso, para diagnóstico."""
+        """UUIDs (escritura, primera notificación) en uso, para diagnóstico."""
         return (self._write_char.uuid if self._write_char else None,
-                self._notify_char.uuid if self._notify_char else None)
+                self._notify_chars[0].uuid if self._notify_chars else None)

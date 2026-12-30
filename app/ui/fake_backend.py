@@ -36,7 +36,7 @@ _EXAMPLE_DEVICES = [
 ]
 
 
-CANCELLED_MESSAGE = "Print cancelled"   # tr() al emitirlo
+CANCELLED_MESSAGE = "Printing cancelled"   # tr() al emitirlo
 
 
 class _Cancelled(Exception):

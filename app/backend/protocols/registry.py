@@ -89,7 +89,7 @@ class Profile:
 
 
 PROFILES: dict[str, Profile] = {p.name: p for p in [
-    Profile("pt260_tspl", "PT-260 · TSPL (USB/BLE) — verified", "tspl", verified=True,
+    Profile("pt260_tspl", "PT-260 · TSPL — verified (USB; Bluetooth in ack mode)", "tspl", verified=True,
             printhead_dots=400, printhead_width_mm=50.0, warn_only=True,
             default_gap_mm=3.0, default_density=8),
     Profile("generic_tspl", "Generic TSPL printer (experimental, adjustable)", "tspl",

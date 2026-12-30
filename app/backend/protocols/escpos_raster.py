@@ -11,7 +11,8 @@ from typing import Any, Literal
 from PIL import Image
 
 from app.backend.api import PrintOptions
-from app.backend.protocols.base import Encoder, LabelJob, StatusUpdate, pack_rows, parse_xon_xoff
+from app.backend.protocols.base import (Encoder, LabelJob, StatusUpdate, pack_rows,
+                                        parse_xon_xoff, resync_raster)
 
 DensityCmd = Literal["none", "esc7", "esc_n"]
 FeedMode = Literal["auto", "gap", "lines", "none"]
@@ -65,6 +66,10 @@ class EscPosRasterEncoder(Encoder):
         elif mode == "lines" and self.feed_lines:
             packets.append(bytes([0x1B, 0x64, self.feed_lines]))  # ESC d n
         return packets
+
+    def resync_bytes(self, packet: bytes, sent: int) -> bytes | None:
+        """Completa el GS v 0 a medias con blanco y envía ESC @ (sin imprimir)."""
+        return resync_raster(packet, sent)
 
     def status_request(self) -> bytes | None:
         return b"\x10\x04\x04"  # DLE EOT 4: sensor de papel (la PT-260 responde 0x12 = OK)

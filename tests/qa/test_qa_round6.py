@@ -157,8 +157,7 @@ def test_cancel_messages(svc, monkeypatch) -> None:  # noqa: ANN001
     assert "Cancelling…" in msgs and svc.status().message == "Printing cancelled"
 
 
-@pytest.mark.xfail(strict=True, reason="BUG-16: el FakeBackend termina la cancelación con "
-                   "'Print cancelled' en vez de 'Printing cancelled' como el backend real (contrato)")
+# Regresión de BUG-16 (corregido)
 def test_fake_backend_cancel_message_matches_contract() -> None:
     import time
     from app.ui.fake_backend import FakeBackend

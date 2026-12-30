@@ -6,6 +6,7 @@ estándar (bit 1 = BLANCO, 0 = negro; modo 0 = OVERWRITE).
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.i18n import tr
@@ -79,6 +80,32 @@ class TSPLEncoder(Encoder):
 
     def status_request(self) -> bytes | None:
         return STATUS_QUERY
+
+    _BITMAP_HDR = re.compile(rb"^BITMAP (\d+),(\d+),(\d+),(\d+),(\d+),")
+
+    def resync_bytes(self, packet: bytes, sent: int) -> bytes | None:
+        """Envío cortado tras `sent` bytes de `packet`.
+
+        BITMAP a medias: se completa la cabecera con sus propios bytes y los datos que
+        faltan con 0xFF (blanco en TSPL), y después "\\r\\nCLS\\r\\n" para vaciar el búfer
+        SIN imprimir (no se envía PRINT). Cualquier otro comando a medias: "\\r\\nCLS\\r\\n".
+        """
+        if sent <= 0 or sent >= len(packet):
+            return None
+        tail = b"\r\nCLS\r\n"
+        m = self._BITMAP_HDR.match(packet)
+        if not m:
+            return tail
+        wb, rows = int(m.group(3)), int(m.group(4))
+        data_start = m.end()
+        data_end = data_start + wb * rows
+        out = b""
+        if sent < data_start:
+            out += packet[sent:data_start]
+            sent = data_start
+        if sent < data_end:
+            out += b"\xff" * (data_end - sent)
+        return out + tail
 
     @staticmethod
     def calibrate_command() -> bytes:

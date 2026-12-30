@@ -67,6 +67,32 @@ def pack_rows(bitmap: Image.Image, black_is_one: bool = True) -> tuple[int, int,
     return wb, h, data
 
 
+GS_V0 = b"\x1dv0"
+
+
+def resync_raster(packet: bytes, sent: int, reset: bytes = b"\x1b@") -> bytes | None:
+    """Resincronización para GS v 0 (ESC/POS): completa cabecera y datos con 0x00
+    (blanco en ESC/POS) y envía `reset` (ESC @). None si el paquete no estaba a medias."""
+    if sent <= 0 or sent >= len(packet):
+        return None
+    i = packet.find(GS_V0)
+    if i < 0 or sent <= i:
+        return reset
+    hdr_end = i + 8
+    if len(packet) < hdr_end:
+        return reset
+    wb = int.from_bytes(packet[i + 4:i + 6], "little")
+    rows = int.from_bytes(packet[i + 6:i + 8], "little")
+    data_end = hdr_end + wb * rows
+    out = b""
+    if sent < hdr_end:
+        out += packet[sent:hdr_end]
+        sent = hdr_end
+    if sent < data_end:
+        out += b"\x00" * (data_end - sent)
+    return out + reset
+
+
 def parse_xon_xoff(data: bytes) -> Flow | None:
     """Control de flujo genérico de un byte (XOFF=0x13 pausa, XON=0x11 reanuda)."""
     if data == b"\x13":
@@ -97,6 +123,15 @@ class Encoder(ABC):
     def job_footer(self, options: PrintOptions) -> list[bytes]:
         """Bytes al final del trabajo."""
         return []
+
+    def resync_bytes(self, packet: bytes, sent: int) -> bytes | None:
+        """Bytes para resincronizar si el envío de `packet` se cortó tras `sent` bytes.
+
+        Si se aborta (cancelación o error) a mitad de un bloque de imagen, la impresora
+        se queda esperando datos y se "come" el siguiente trabajo. Se completa el bloque
+        con blanco y se reinicia el búfer SIN imprimir. None = no hace falta.
+        """
+        return None
 
     def status_request(self) -> bytes | None:
         """Consulta de estado a enviar (None si el protocolo no tiene)."""

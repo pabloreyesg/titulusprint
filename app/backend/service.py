@@ -377,7 +377,7 @@ class PrinterService:
             return MockTransport(device, self.jobs_dir)
         if device.transport == "ble":
             from app.backend.transports.ble import BleTransport
-            return BleTransport(device)
+            return BleTransport(device, flow=str(self._config.get("ble_flow", "ack")))
         if device.transport == "usb":
             from app.backend.transports.usb import make_usb_transport
             return make_usb_transport(device, int(self._config.get("serial_baudrate", 115200)))
@@ -426,6 +426,8 @@ class PrinterService:
                      folder=self.jobs_dir)
         else:
             msg = tr("Connected to {name}", name=device.name)
+        if t.kind == "ble" and getattr(t, "flow", "ack") != "ack":
+            msg += " — " + tr("experimental Bluetooth mode: {mode}", mode=getattr(t, "flow"))
         active = self.get_profile()
         if not active.verified:
             msg += " — " + tr("experimental profile: {profile}", profile=active.label)
@@ -542,6 +544,20 @@ class PrinterService:
             if not self._print_lock.locked():
                 await self._query_status(wait=False)
 
+    async def _resync(self, t: Transport, enc: Encoder, packet: bytes, sent: int) -> None:
+        """Tras abortar a mitad de un paquete, envía encoder.resync_bytes() (mejor esfuerzo):
+        completa el bloque de imagen con blanco y vacía el búfer sin imprimir, para que
+        la impresora no se "coma" el siguiente trabajo. Vale para BLE, USB y serie."""
+        data = enc.resync_bytes(packet, sent)
+        if not data or not t.is_open:
+            return
+        try:
+            t.resume()
+            await asyncio.wait_for(t.write(data), 15)
+            log.info("Resync sent (%d bytes) after aborted packet", len(data))
+        except Exception as e:  # noqa: BLE001
+            log.warning("Resync failed: %s", e)
+
     def calibrate(self, force: bool = False) -> concurrent.futures.Future[None]:
         """EXPERIMENTAL: envía GAPDETECT (TSPL) para que la impresora mida el gap.
 
@@ -641,12 +657,14 @@ class PrinterService:
                 sent = 0
                 last_emit = 0.0
                 current = [1]
+                packet_sent = [0]
 
                 def progress(n: int) -> None:
                     nonlocal sent, last_emit
+                    sent += n               # el trozo ya se escribió
+                    packet_sent[0] += n
                     if self._cancelled(gen):
                         raise PrintCancelled()
-                    sent += n
                     now = time.monotonic()
                     if now - last_emit > 0.1 or sent >= total:
                         last_emit = now
@@ -658,9 +676,14 @@ class PrinterService:
                     for i, (p, pk) in enumerate(zip(prepared, per_doc), start=1):
                         current[0] = i
                         await t.begin_job(p.doc.name)
+                        packet = b""
                         try:
                             for packet in pk:
+                                packet_sent[0] = 0
                                 await t.write(packet, progress)
+                        except Exception:
+                            await self._resync(t, enc, packet, packet_sent[0])
+                            raise
                         finally:
                             await t.end_job(p.preview)
                 except PrintCancelled:

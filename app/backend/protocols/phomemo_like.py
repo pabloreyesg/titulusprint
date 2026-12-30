@@ -10,7 +10,8 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from app.backend.api import PrintOptions
-from app.backend.protocols.base import Encoder, LabelJob, StatusUpdate, pack_rows, parse_xon_xoff
+from app.backend.protocols.base import (Encoder, LabelJob, StatusUpdate, pack_rows,
+                                        parse_xon_xoff, resync_raster)
 from app.backend.protocols.escpos_raster import gs_v0
 
 Variant = Literal["d30", "m110"]
@@ -53,6 +54,9 @@ class PhomemoLikeEncoder(Encoder):
         if self.variant == "m110":
             return [b"\x1f\xf0\x05\x00", b"\x1f\xf0\x03\x00"]
         return []
+
+    def resync_bytes(self, packet: bytes, sent: int) -> bytes | None:
+        return resync_raster(packet, sent)
 
     def status_request(self) -> bytes | None:
         return b"\x1f\x11\x08"  # por verificar (consulta de batería en M02)

@@ -40,7 +40,7 @@ MESSAGES: dict[str, str] = {
     " — unverified": " — no verificada",
     " — no permission": " — sin permisos",
     # Perfiles
-    "PT-260 · TSPL (USB/BLE) — verified": "PT-260 · TSPL (USB/BLE) — verificado",
+    "PT-260 · TSPL — verified (USB; Bluetooth in ack mode)": "PT-260 · TSPL — verificado (USB; Bluetooth en modo ack)",
     "PT-260 · TSPL with the design rotated 90°": "PT-260 · TSPL con el diseño girado 90°",
     "PT-260 · ESC/POS raster (alternative, unverified)": "PT-260 · ESC/POS raster (alternativo, por verificar)",
     "Generic 12 mm · ESC/POS raster, 96 px head (unverified)": "Genérica 12 mm · ESC/POS raster, cabezal 96 px (por verificar)",
@@ -112,6 +112,7 @@ MESSAGES: dict[str, str] = {
     "Calibration is not enabled for the PT-260; use force to send it anyway": "La calibración no está habilitada para la PT-260; usa force para enviarla igualmente",
     "Calibration command sent (experimental)": "Comando de calibración enviado (experimental)",
     "The label is wider than the verified print width ({label} mm > {head} mm); the edge may not print": "La etiqueta es más ancha que el ancho de impresión verificado ({label} mm > {head} mm); puede que el borde no se imprima",
+    "experimental Bluetooth mode: {mode}": "modo Bluetooth experimental: {mode}",
     # --- fin backend ---
     # --- ui ---  (frontend; claves que el backend ya define no se repiten)
     "Untitled": "Sin título",
