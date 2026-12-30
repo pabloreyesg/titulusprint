@@ -438,7 +438,9 @@ def test_preview_uses_backend_render(window, svc, monkeypatch) -> None:  # noqa:
 
 
 def test_preview_bound_to_real_backend_render(window, svc) -> None:  # noqa: ANN001
-    assert window.scene.render_fn == svc.render
+    doc = window.model.doc
+    window.add_qr()
+    assert window.scene.render_fn(doc).tobytes() == svc.render(doc).tobytes()
 
 
 def test_preview_refreshes_after_edit(window, svc) -> None:  # noqa: ANN001

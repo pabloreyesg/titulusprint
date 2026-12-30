@@ -306,11 +306,8 @@ def test_save_default_titulus_and_open_plabel(window, dialogs, tmp_path) -> None
     assert window.load_path(str(tmp_path / "nueva.titulus"))
 
 
-@pytest.mark.xfail(strict=True, reason="BUG-14: en macOS migrate_old_settings() usa QSettings(org, app), "
-                   "que deriva el dominio del NOMBRE de la organización (com.titulusprint.TitulusPrint / "
-                   "com.printlabel.PrintLabel) mientras la app usa QSettings() con organizationDomain "
-                   "(com.titulusprint-app.TitulusPrint / com.printlabel-local.PrintLabel): la migración "
-                   "lee y escribe almacenes equivocados y marca 'migrado' sin copiar nada")
+# Regresión de BUG-14 (corregido): se compara SOLO fileName() de los almacenes nativos.
+@pytest.mark.skipif(sys.platform != "darwin", reason="rutas de plist de macOS")
 def test_qsettings_migration_targets_app_store(qapp) -> None:  # noqa: ANN001
     from PySide6.QtCore import QCoreApplication, QSettings
     import app.main as m
@@ -321,19 +318,50 @@ def test_qsettings_migration_targets_app_store(qapp) -> None:  # noqa: ANN001
         QCoreApplication.setOrganizationName(m.ORG_NAME)
         QCoreApplication.setOrganizationDomain(m.ORG_DOMAIN)
         QCoreApplication.setApplicationName("TitulusPrint")
-        app_store = QSettings().fileName()                 # solo se consulta la ruta, sin escribir
-        migr_new = QSettings(m.ORG_NAME, "TitulusPrint").fileName()
-        QCoreApplication.setOrganizationName("PrintLabel")
-        QCoreApplication.setOrganizationDomain("printlabel.local")   # el que usaba la app antigua
-        QCoreApplication.setApplicationName("PrintLabel")
-        old_store = QSettings().fileName()
-        migr_old = QSettings(m._OLD_ORG, m._OLD_APP).fileName()
+        app_store = QSettings().fileName()
+        old_store = m.old_settings().fileName()
     finally:
         QCoreApplication.setOrganizationName(saved[0])
         QCoreApplication.setOrganizationDomain(saved[1])
         QCoreApplication.setApplicationName(saved[2])
         QSettings.setDefaultFormat(saved[3])
-    assert migr_new == app_store and migr_old == old_store
+    assert app_store.endswith("com.titulusprint-app.TitulusPrint.plist")
+    assert old_store.endswith("com.printlabel-local.PrintLabel.plist")   # el que usaba la app vieja
+
+
+def _ini(tmp_path, name):  # noqa: ANN001, ANN202
+    from PySide6.QtCore import QSettings
+    return QSettings(str(tmp_path / name), QSettings.Format.IniFormat)
+
+
+def test_migrate_old_settings_ini(tmp_path, qapp) -> None:  # noqa: ANN001
+    import app.main as m
+    old, new = _ini(tmp_path, "old.ini"), _ini(tmp_path, "new.ini")
+    old.setValue("printer/last_device", '{"transport": "mock"}')
+    old.setValue("print/density", 13)
+    old.setValue("files/recent", ["/a.plabel"])
+    old.setValue("window/geometry", b"xx")
+    old.setValue("AppleLanguages", "es")              # claves globales de macOS: se ignoran
+    old.setValue("NSNavPanel", "x")
+    old.setValue("otro/clave", "x")                   # fuera de los prefijos de la app
+    new.setValue("print/density", 5)                  # ya existe: no se pisa
+    assert m.migrate_old_settings(new, old) is True
+    assert new.value("printer/last_device") == '{"transport": "mock"}'
+    assert int(new.value("print/density")) == 5
+    assert new.value("files/recent") in (["/a.plabel"], "/a.plabel")
+    for k in ("AppleLanguages", "NSNavPanel", "otro/clave"):
+        assert not new.contains(k)
+    assert new.value("meta/migrated_from_printlabel", False, type=bool)
+    old.setValue("ui/language", "es")
+    assert m.migrate_old_settings(new, old) is False  # no re-migra
+    assert not new.contains("ui/language")
+
+
+def test_migrate_old_settings_empty_old(tmp_path, qapp) -> None:  # noqa: ANN001
+    import app.main as m
+    new = _ini(tmp_path, "n.ini")
+    assert m.migrate_old_settings(new, _ini(tmp_path, "o.ini")) is False
+    assert new.value("meta/migrated_from_printlabel", False, type=bool)
 
 
 # ===================================================== perfiles experimentales
@@ -367,7 +395,10 @@ def test_auto_profile_on_connect(svc, monkeypatch, qa_config) -> None:  # noqa: 
     assert svc.detected_profile() == "generic_tspl"
     assert svc.get_profile().name == "generic_tspl"
     assert "experimental" in svc.status().message.lower()
-    assert json.loads(qa_config.read_text())["profile"] == "generic_tspl"
+    # la autodetección es solo en memoria: no se guarda como elección del usuario
+    cfg = json.loads(qa_config.read_text())
+    assert cfg.get("profile", "pt260_tspl") == "pt260_tspl"
+    assert not (cfg.get("device_profiles") or {})
 
 
 def test_auto_profile_disabled(tmp_path, monkeypatch) -> None:  # noqa: ANN001
@@ -683,9 +714,7 @@ def test_print_dialog_head_warning(window, no_exec, svc) -> None:  # noqa: ANN00
     assert not window.scene.exceeds_head()
 
 
-@pytest.mark.xfail(strict=True, reason="BUG-15: al cambiar el perfil en el diálogo Conectar (profileCombo) "
-                   "el lienzo no llama a refresh_head_width(): el aviso rayado 'fuera del cabezal' "
-                   "queda con el ancho del perfil anterior hasta reconectar o abrir Printer Settings")
+# Regresión de BUG-15 (corregido)
 def test_canvas_head_width_follows_connect_dialog_profile(window, no_exec, svc) -> None:  # noqa: ANN001
     """Cambiar el perfil desde el diálogo Conectar debe actualizar el aviso de cabezal."""
     from PySide6.QtGui import QAction
